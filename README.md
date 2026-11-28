@@ -240,6 +240,14 @@ asyncio.run(main())
 
 Use `N2KDevice.for_ebyte(...)`, `N2KDevice.for_yacht_devices(...)`, `N2KDevice.for_waveshare(...)`, or `N2KDevice.for_actisense(...)` if you are connecting through one of those gateways instead of `python-can`.
 
+The device saves its unique number and last claimed address in
+`~/.nmea2000/<persistence_key>.json` (`persistence_key` defaults to `"default"`),
+or in an explicit `persistence_path`. Reuse that file to keep the same ISO NAME
+across restarts when the other identity settings are unchanged. An explicit
+`unique_number` overrides the saved value; otherwise, the device loads
+`unique_number`, falls back to the legacy `uniqueNumber` key, or generates and
+saves a new number if neither key exists.
+
 The device answers ISO requests for its own PGNs and NAKs the rest. An
 application that sends its own PGNs can answer requests and group functions
 for them:

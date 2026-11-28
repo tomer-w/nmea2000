@@ -2,9 +2,11 @@
 """Device behavior tests for address claiming, startup announcements, and replies."""
 
 import asyncio
+import json
 import warnings
 from datetime import datetime
 from typing import Any
+from unittest.mock import Mock
 
 import can
 import pytest
@@ -138,6 +140,72 @@ def _pgns_from_message(message: NMEA2000Message) -> list[int]:
     pgns = [entry["pgn"].value for entry in entries]
     assert all(isinstance(pgn, int) for pgn in pgns)
     return [pgn for pgn in pgns if isinstance(pgn, int)]
+
+
+def test_device_reuses_generated_identity_across_reconstruction(tmp_path, monkeypatch):
+    persistence_path = tmp_path / "device.json"
+    generate_unique_number = Mock(side_effect=[1234, 5678])
+    monkeypatch.setattr(N2KDevice, "_generate_unique_number", generate_unique_number)
+
+    first = N2KDevice(FakeClient(), persistence_path=persistence_path)
+    persisted = json.loads(persistence_path.read_text(encoding="utf-8"))
+    second = N2KDevice(FakeClient(), persistence_path=persistence_path)
+
+    assert persisted["unique_number"] == first.unique_number == 1234
+    assert second.unique_number == first.unique_number
+    assert second.own_name == first.own_name
+    generate_unique_number.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("persisted", "expected"),
+    [
+        ({"unique_number": 0}, 0),
+        ({"unique_number": "1234"}, 1234),
+        ({"uniqueNumber": 0}, 0),
+        ({"uniqueNumber": "1234"}, 1234),
+        ({"unique_number": 1234, "uniqueNumber": 5678}, 1234),
+    ],
+)
+def test_device_reloads_persisted_identity(tmp_path, monkeypatch, persisted, expected):
+    persistence_path = tmp_path / "device.json"
+    persisted["lastAddress"] = 42
+    persistence_path.write_text(json.dumps(persisted), encoding="utf-8")
+    generate_unique_number = Mock(return_value=9999)
+    monkeypatch.setattr(N2KDevice, "_generate_unique_number", generate_unique_number)
+
+    first = N2KDevice(FakeClient(), persistence_path=persistence_path)
+    second = N2KDevice(FakeClient(), persistence_path=persistence_path)
+
+    assert first.unique_number == second.unique_number == expected
+    assert first.own_name == second.own_name
+    assert first.preferred_address == second.preferred_address == 42
+    assert json.loads(persistence_path.read_text(encoding="utf-8")) == {
+        **persisted,
+        "unique_number": expected,
+    }
+    generate_unique_number.assert_not_called()
+
+
+@pytest.mark.parametrize("unique_number", [0, 42])
+def test_device_explicit_identity_overrides_persistence(
+    tmp_path, monkeypatch, unique_number
+):
+    persistence_path = tmp_path / "device.json"
+    persistence_path.write_text(
+        json.dumps({"unique_number": 1234, "uniqueNumber": 5678}), encoding="utf-8"
+    )
+    generate_unique_number = Mock(return_value=9999)
+    monkeypatch.setattr(N2KDevice, "_generate_unique_number", generate_unique_number)
+
+    first = N2KDevice(
+        FakeClient(), persistence_path=persistence_path, unique_number=unique_number
+    )
+    second = N2KDevice(FakeClient(), persistence_path=persistence_path)
+
+    assert first.unique_number == second.unique_number == unique_number
+    assert first.own_name == second.own_name
+    generate_unique_number.assert_not_called()
 
 
 @pytest.mark.asyncio
