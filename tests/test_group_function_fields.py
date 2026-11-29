@@ -114,5 +114,18 @@ def test_command_parameters_take_their_field_type():
 
 
 def test_unusable_command_parameter_keeps_its_wire_bytes():
-    # 6 is the out-of-range value of the 3-bit steering mode
-    assert command_parameters("01 05f101 f8 01 05 06") == [(None, b"\x06")]
+    # 7 is the schema's unknown sentinel for the 3-bit steering mode.
+    payload = "01 05f101 f8 01 05 07"
+    assert command_parameters(payload) == [(None, b"\x07")]
+    message = backend.decode(126208, bytes.fromhex(payload))
+    assert message is not None
+    assert backend.encode(message) == bytes.fromhex(payload)
+
+
+def test_unnamed_command_lookup_keeps_its_numeric_code():
+    # Steering mode 6 is within RangeMax and is not a sentinel, but has no name.
+    payload = "01 05f101 f8 01 05 06"
+    assert command_parameters(payload) == [(6, 6)]
+    message = backend.decode(126208, bytes.fromhex(payload))
+    assert message is not None
+    assert backend.encode(message) == bytes.fromhex(payload)

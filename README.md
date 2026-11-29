@@ -557,10 +557,15 @@ Compared with the generated decoder used before, the canboat backend:
 - decodes a group function's `VARIABLE` parameter values with the type of the
   field they refer to (`'Furuno'` rather than raw bytes), and reports them as
   a field of that type: a lookup's `raw_value` is its code, a number's or a
-  string's is its value. A value that isn't available keeps its wire bytes;
+  string's is its value. An unnamed, non-sentinel lookup parameter is reported
+  as its numeric code. A value that isn't available keeps its wire bytes;
+- keeps numeric variant selectors (e.g. Navico `reportType`) numeric even when
+  canboat names their matched values;
 - reports an empty string field as `None`;
 - emits only the repeating-set entries actually present in the payload, even
-  when the count field claims more;
+  when the count field claims more. A zero count means no records: trailing
+  padding is ignored, and the top-level placeholder fields have `None` for
+  both `value` and `raw_value`;
 - reads the Manufacturer Code / Industry Code header of a 126208 Read Fields,
   Write Fields or their replies only when the commanded PGN is proprietary, as
   the standard defines it.

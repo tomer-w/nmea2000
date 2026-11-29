@@ -3,6 +3,7 @@
 
 from datetime import date, time
 
+from nmea2000 import backend
 from nmea2000.decoder import NMEA2000Message
 from nmea2000.encoder import create_encoder
 from nmea2000.input_formats import N2KFormat
@@ -33,8 +34,9 @@ def _validate_129029_message(msg: NMEA2000Message | None):
     assert msg.fields[12].value == 1.9000000000000001
     assert msg.fields[13].value == -33.63
     assert msg.fields[14].value == 0
+    # With zero reference stations, the trailing ff bytes are padding, not a record.
     assert msg.fields[15].value is None
-    assert msg.fields[15].raw_value == 15
+    assert msg.fields[15].raw_value is None
     assert msg.fields[16].value is None
     assert msg.fields[17].value is None
 
@@ -187,12 +189,48 @@ def test_decode_strings_from_file_5():
             assert msg.fields[0].value == "Navico"
             assert msg.fields[5].id == "reportType"
             assert msg.fields[5].value == 15
+            assert msg.fields[5].raw_value == 15
             assert msg.fields[6].id == "part"
             assert msg.fields[6].value == 1
             assert msg.fields[8].id == "data"
+            payload = backend.encode(msg)
+            assert len(payload) == 223
+            assert payload[4] == 15
+            redecoded = backend.decode(130823, payload)
+            assert isinstance(redecoded, NMEA2000Message)
+            assert redecoded.fields[5].value == 15
+            assert redecoded.fields[8].value == msg.fields[8].value
         else:
             assert msg is None
     assert counter == 32
+
+
+def test_gnss_reference_station_sentinel_round_trip():
+    """An actual reference-station record retains its unavailable lookup code."""
+    payload = backend.DATABASE.encode(
+        "gnssPositionData",
+        {},
+        sets=[
+            [
+                {
+                    "referenceStationType": backend.canboat.Raw(15),
+                    "referenceStationId": 42,
+                    "ageOfDgnssCorrections": 2.5,
+                }
+            ]
+        ],
+    )
+    msg = backend.decode(129029, payload)
+    assert isinstance(msg, NMEA2000Message)
+    assert msg.get_field_by_id("referenceStations").value == 1
+    entries = msg.get_field_by_id("##list##").value
+    assert isinstance(entries, list)
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry["referenceStationType"].value is None
+    assert entry["referenceStationType"].raw_value == 15
+    assert entry["referenceStationId"].value == 42
+    assert backend.encode(msg) == payload
 
 
 def test_encode_fast():
