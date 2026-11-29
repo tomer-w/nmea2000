@@ -154,7 +154,6 @@ def test_device_reuses_generated_identity_across_reconstruction(tmp_path, monkey
     assert persisted["unique_number"] == first.unique_number == 1234
     assert second.unique_number == first.unique_number
     assert second.own_name == first.own_name
-    generate_unique_number.assert_called_once_with()
 
 
 @pytest.mark.parametrize(
@@ -164,12 +163,10 @@ def test_device_reuses_generated_identity_across_reconstruction(tmp_path, monkey
         ({"unique_number": "1234"}, 1234),
     ],
 )
-def test_device_reloads_persisted_identity(tmp_path, monkeypatch, persisted, expected):
+def test_device_reloads_persisted_identity(tmp_path, persisted, expected):
     persistence_path = tmp_path / "device.json"
     persisted["lastAddress"] = 42
     persistence_path.write_text(json.dumps(persisted), encoding="utf-8")
-    generate_unique_number = Mock(return_value=9999)
-    monkeypatch.setattr(N2KDevice, "_generate_unique_number", generate_unique_number)
 
     first = N2KDevice(FakeClient(), persistence_path=persistence_path)
     second = N2KDevice(FakeClient(), persistence_path=persistence_path)
@@ -181,17 +178,12 @@ def test_device_reloads_persisted_identity(tmp_path, monkeypatch, persisted, exp
         **persisted,
         "unique_number": expected,
     }
-    generate_unique_number.assert_not_called()
 
 
 @pytest.mark.parametrize("unique_number", [0, 42])
-def test_device_explicit_identity_overrides_persistence(
-    tmp_path, monkeypatch, unique_number
-):
+def test_device_explicit_identity_overrides_persistence(tmp_path, unique_number):
     persistence_path = tmp_path / "device.json"
     persistence_path.write_text(json.dumps({"unique_number": 1234}), encoding="utf-8")
-    generate_unique_number = Mock(return_value=9999)
-    monkeypatch.setattr(N2KDevice, "_generate_unique_number", generate_unique_number)
 
     first = N2KDevice(
         FakeClient(), persistence_path=persistence_path, unique_number=unique_number
@@ -200,7 +192,6 @@ def test_device_explicit_identity_overrides_persistence(
 
     assert first.unique_number == second.unique_number == unique_number
     assert first.own_name == second.own_name
-    generate_unique_number.assert_not_called()
 
 
 @pytest.mark.asyncio

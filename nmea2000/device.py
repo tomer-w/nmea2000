@@ -195,12 +195,11 @@ class N2KDevice:
             persistence_path, persistence_key
         )
         persisted = self._load_persistence_data()
-        if unique_number is None:
-            if "unique_number" in persisted:
-                unique_number = int(persisted["unique_number"])
-            else:
-                unique_number = self._generate_unique_number()
-        self.unique_number = unique_number
+        self.unique_number = (
+            unique_number
+            if unique_number is not None
+            else int(persisted.get("unique_number", self._generate_unique_number()))
+        )
         self.preferred_address = int(persisted.get("lastAddress", preferred_address))
 
         self.manufacturer_code = manufacturer_code
