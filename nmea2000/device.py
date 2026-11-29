@@ -21,6 +21,7 @@ from . import backend
 from .input_formats import N2KFormat
 from .ioclient import (
     ActisenseBstNmea2000Gateway,
+    AsyncIOClient,
     EByteNmea2000Gateway,
     PythonCanAsyncIOClient,
     State,
@@ -172,6 +173,9 @@ class N2KDevice:
                     stacklevel=2,
                 )
         self.client = client
+        if isinstance(client, AsyncIOClient):
+            # The claimer owns discovery; transport probes cannot use our address.
+            client.seed_network_map = False
         self.client.set_receive_callback(self._handle_client_message)
         self.client.set_status_callback(self._handle_client_status)
 

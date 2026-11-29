@@ -13,10 +13,17 @@ import can
 import can.message
 import pytest
 
+from nmea2000.decoder import NMEA2000Decoder
 from nmea2000.device import N2KDevice
 from nmea2000.encoder import create_encoder
 from nmea2000.input_formats import N2KFormat
-from nmea2000.ioclient import AsyncIOClient, PythonCanAsyncIOClient, State
+from nmea2000.ioclient import (
+    AsyncIOClient,
+    EByteNmea2000Gateway,
+    PythonCanAsyncIOClient,
+    State,
+    TextNmea2000Gateway,
+)
 from nmea2000.message import NMEA2000Message
 
 
@@ -141,41 +148,143 @@ class FlakyBus(FakeBus):
 
 
 @pytest.mark.asyncio
-async def test_seed_network_map_parses_timestamp_for_python_can(monkeypatch) -> None:
-    """Seeded management PGNs should encode to python-can messages with float timestamps."""
-    client = RecordingClient([])
-    seeded_pgns: list[object] = []
-    seeded_timestamps: list[datetime] = []
-    encoded_messages: list[can.message.Message] = []
-    encoder = create_encoder(N2KFormat.PYTHON_CAN)
+async def test_seed_network_map_uses_null_address_only_for_claims(monkeypatch) -> None:
+    """Standalone python-can discovery must not impersonate an unclaimed source."""
+    client = PythonCanAsyncIOClient("virtual", "seed", build_network_map=True)
+    bus = FakeBus()
+    client.bus = cast(can.BusABC, bus)
 
     async def no_sleep(_delay: float) -> None:
         """Eliminate test delays while seeding the network map."""
         return
 
-    async def record_message(message: NMEA2000Message) -> None:
-        """Capture seeded messages and verify they encode to python-can objects."""
-        seeded_pgns.append(message.fields[0].value)
-        seeded_timestamps.append(message.timestamp)
-        encoded = encoder.encode(message)
-        assert isinstance(encoded, list)
-        assert all(isinstance(item, can.message.Message) for item in encoded)
-        encoded_messages.extend(
-            item for item in encoded if isinstance(item, can.message.Message)
-        )
-
     monkeypatch.setattr(asyncio, "sleep", no_sleep)
-    monkeypatch.setattr(client, "send", record_message)
 
     try:
         await client._seed_network_map()
     finally:
         await client.close()
 
-    assert seeded_pgns == [60928, 126996, 126998]
-    assert all(isinstance(timestamp, datetime) for timestamp in seeded_timestamps)
-    assert all(isinstance(message.timestamp, float) for message in encoded_messages)
-    assert all(str(message) for message in encoded_messages)
+    assert [(m.arbitration_id, bytes(m.data)) for m in bus.sent_messages] == [
+        (0x18EAFFFE, b"\x00\xee\x00")
+    ]
+    assert all(isinstance(m.timestamp, float) for m in bus.sent_messages)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "output_format", [N2KFormat.EBYTE, N2KFormat.CAN_FRAME_ASCII_RAW]
+)
+async def test_raw_gateway_seeds_only_null_address_claims(monkeypatch, output_format):
+    if output_format == N2KFormat.EBYTE:
+        client = EByteNmea2000Gateway("localhost", 1234, build_network_map=True)
+    else:
+        client = TextNmea2000Gateway(
+            "localhost", 1234, output_format, build_network_map=True
+        )
+    writer = FakeWriter()
+    client.writer = cast(asyncio.StreamWriter, writer)
+
+    async def no_sleep(_delay):
+        return
+
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    try:
+        await client._seed_network_map()
+    finally:
+        await client.close()
+    assert len(writer.writes) == 1
+    data = writer.writes[0]
+    decoder = NMEA2000Decoder(bound_format=output_format)
+    message = decoder.decode(
+        data if output_format == N2KFormat.EBYTE else data.decode()
+    )
+    assert message is not None
+    assert (message.PGN, message.source, message.destination) == (59904, 254, 255)
+    assert message.get_field_int_value_by_id("pgn") == 60928
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "build_network_map,seed_network_map", [(True, False), (False, True)]
+)
+async def test_python_can_seeding_opt_out(
+    monkeypatch, build_network_map, seed_network_map
+) -> None:
+    client = PythonCanAsyncIOClient(
+        "virtual",
+        "opt-out",
+        build_network_map=build_network_map,
+        seed_network_map=seed_network_map,
+    )
+    bus = FakeBus()
+    client.bus = cast(can.BusABC, bus)
+
+    async def no_sleep(_delay):
+        return
+
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    try:
+        await client._seed_network_map()
+        assert client.seed_network_map is False
+        assert "seed_network_map" not in client.can_options
+    finally:
+        await client.close()
+    assert not bus.sent_messages
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("fast_claim_clock")
+@pytest.mark.parametrize("factory", [False, True], ids=["wrapped-client", "factory"])
+async def test_device_suppresses_transport_seeding_through_reconnect(
+    tmp_path, monkeypatch, factory
+) -> None:
+    options = {"build_network_map": True, "seed_network_map": True}
+    if factory:
+        device = N2KDevice.for_python_can(
+            "virtual",
+            "managed-seed",
+            client_options=options,
+            unique_number=123,
+            persistence_path=tmp_path / "managed.json",
+        )
+    else:
+        device = N2KDevice(
+            PythonCanAsyncIOClient(
+                "virtual", "managed-seed", build_network_map=True, seed_network_map=True
+            ),
+            unique_number=123,
+            persistence_path=tmp_path / "managed.json",
+        )
+    client = device.client
+    assert isinstance(client, PythonCanAsyncIOClient)
+    frames: list[can.message.Message] = []
+    encoder = create_encoder(N2KFormat.PYTHON_CAN)
+
+    async def record_message(message):
+        frames.extend(encoder.encode(message))
+
+    monkeypatch.setattr(client, "send", record_message)
+    try:
+        assert client.seed_network_map is False
+        await device.start()
+        await device.wait_ready(timeout=1)
+        await client._seed_network_map()
+        await client._update_state(State.DISCONNECTED)
+        assert not device.ready
+        await client._update_state(State.CONNECTED)
+        await device.wait_ready(timeout=1)
+        await client._seed_network_map()
+    finally:
+        await device.close()
+
+    requests = [m for m in frames if (m.arbitration_id >> 8) & 0x3FF00 == 59904]
+    assert [(m.arbitration_id, bytes(m.data)) for m in requests] == [
+        (0x18EAFFFE, b"\x00\xee\x00"),
+        (0x18EAFFFE, b"\x00\xee\x00"),
+    ]
+    assert all(m.arbitration_id & 0xFF in (100, 254) for m in frames)
+    assert not device.ready
 
 
 @pytest.mark.asyncio
@@ -332,10 +441,13 @@ class ClosableBus(FakeBus):
 
 
 @pytest.mark.asyncio
-async def test_close_cancels_network_map_seeding() -> None:
+@pytest.mark.parametrize("seed_network_map", [False, True])
+async def test_close_cancels_network_map_seeding(seed_network_map) -> None:
     """Closing right after connecting must not leave the seed task sending on a closed bus."""
     client = PythonCanSendClient(
-        cast(can.message.Message, can.Message()), build_network_map=True
+        cast(can.message.Message, can.Message()),
+        build_network_map=True,
+        seed_network_map=seed_network_map,
     )
     bus = ClosableBus()
 
@@ -345,6 +457,7 @@ async def test_close_cancels_network_map_seeding() -> None:
     client._connect_impl = connect_fake_bus  # type: ignore[method-assign]
     before = asyncio.all_tasks()
     await client.connect()
+    assert bool(client._background_tasks) == seed_network_map
     tasks = asyncio.all_tasks() - before
     assert tasks  # receiving and seeding the network map are under way
 
