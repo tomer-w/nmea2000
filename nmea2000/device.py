@@ -198,7 +198,7 @@ class N2KDevice:
         self.unique_number = (
             unique_number
             if unique_number is not None
-            else int(persisted.get("uniqueNumber", self._generate_unique_number()))
+            else int(persisted.get("unique_number", self._generate_unique_number()))
         )
         self.preferred_address = int(persisted.get("lastAddress", preferred_address))
 
