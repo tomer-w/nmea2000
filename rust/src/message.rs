@@ -248,6 +248,9 @@ impl MessageCodec {
                     (Some((res, off)), FieldValue::Integer(n)) => {
                         Some(number(py, *n as f64 * res + off, t.integral)?)
                     }
+                    (Some((res, off)), FieldValue::Lookup { value, .. }) => {
+                        Some(number(py, *value as f64 * res + off, t.integral)?)
+                    }
                     (Some(_), _) => None,
                     (None, FieldValue::Number(n) | FieldValue::Float(n)) => {
                         Some(number(py, *n, t.integral)?)
@@ -256,6 +259,8 @@ impl MessageCodec {
                         Some(number(py, *seconds, t.integral)?)
                     }
                     (None, FieldValue::Integer(n)) => Some(n.into_py_any(py)?),
+                    // canboat 10 names numeric variant selectors as lookups.
+                    (None, FieldValue::Lookup { value, .. }) => Some(value.into_py_any(py)?),
                     (None, FieldValue::Mmsi(n)) => Some(n.into_py_any(py)?),
                     (None, FieldValue::Pgn { value, .. }) => Some(value.into_py_any(py)?),
                     _ => None,

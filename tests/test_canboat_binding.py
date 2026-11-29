@@ -77,13 +77,11 @@ def test_schema(db):
 
 
 def test_bit_lookup(db):
-    name = next(
-        f.lookup_bit_enumeration
-        for p in db.pgns()
-        for f in p.fields
-        if f.lookup_bit_enumeration
-    )
-    assert db.bit_lookup(name)
+    assert db.bit_lookup("MERCURY_ENGINE_CAPABILITY") == [
+        (0, "Beacon"),
+        (1, "Cruise Control"),
+    ]
+    assert db.bit_lookup("CZONE_CIRCUIT_BITMAP") == []
     with pytest.raises(KeyError):
         db.bit_lookup("NO_SUCH_LOOKUP")
 
