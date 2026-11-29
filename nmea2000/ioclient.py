@@ -22,7 +22,7 @@ from .decoder import InvalidFrameError, NMEA2000Decoder
 from .decoder_formats import GatewayFrameDecoder
 from .encoder import EncoderInterface, N2KEncoded, create_encoder
 from .input_formats import TEXT_FORMATS, N2KFormat
-from .message import NMEA2000Message
+from .message import NMEA2000Field, NMEA2000Message
 from .utils import calculate_canbus_checksum
 
 EncodedMessage = bytes | can.message.Message
@@ -83,6 +83,8 @@ class AsyncIOClient(ABC):
     and state management. Subclasses must implement _connect_impl, _receive_impl,
     and _send_impl methods.
     """
+
+    _gateway_owns_source: ClassVar[bool] = False
 
     @abstractmethod
     async def _connect_impl(self):
@@ -279,17 +281,30 @@ class AsyncIOClient(ABC):
                         self._create_background_task(self._seed_network_map())
 
     async def _seed_network_map(self):
-        # To seed the network map we will send request for 3 PGNS: 60928, 126996, 126998
-        await asyncio.sleep(2)
-        json_str = '{"PGN":59904,"id":"isoRequest","description":"ISO Request","fields":[{"id":"pgn","name":"PGN","description":null,"unit_of_measurement":null,"value":60928,"raw_value":60928,"physical_quantities":null,"type":[13],"part_of_primary_key":false}],"source":0,"destination":255,"priority":6,"timestamp":"2012-06-17T15:02:11","source_iso_name":null,"hash":null}'
-        msg = NMEA2000Message.from_json(json_str)
-        await self.send(msg)
-        await asyncio.sleep(2)
-        msg.fields[0].value = 126996
-        await self.send(msg)
-        await asyncio.sleep(2)
-        msg.fields[0].value = 126998
-        await self.send(msg)
+        """Request discovery data without impersonating an unclaimed address."""
+        if not self.seed_network_map:
+            return
+        pgns = (60928, 126996, 126998) if self._gateway_owns_source else (60928,)
+        if not self._gateway_owns_source:
+            self.logger.info(
+                "Seeding address claims only: product/configuration requests "
+                "require a claimed source address"
+            )
+        for pgn in pgns:
+            await asyncio.sleep(2)
+            if not self.seed_network_map:
+                return
+            await self.send(
+                NMEA2000Message(
+                    PGN=59904,
+                    id="isoRequest",
+                    description="ISO Request",
+                    fields=[NMEA2000Field("pgn", value=pgn, raw_value=pgn)],
+                    source=254,
+                    destination=255,
+                    priority=6,
+                )
+            )
 
     async def _receive_loop(self):
         """Background task that continuously receives messages from the gateway.
@@ -811,6 +826,7 @@ class PythonCanAsyncIOClient(AsyncIOClient):
         send_timeout: float = 0.1,
         send_retry_count: int = 3,
         send_retry_delay: float = 0.05,
+        seed_network_map: bool = True,
         **kwargs,
     ):
         """Initialize a python-can NMEA2000 client.
@@ -818,6 +834,8 @@ class PythonCanAsyncIOClient(AsyncIOClient):
         Args:
             interface: python-can interface name (e.g. 'slcan', 'socketcan').
             channel: CAN channel (e.g. '/dev/ttyUSB0', 'can0').
+            seed_network_map: Request address claims on connect when building
+                the network map. Disabled when managed by N2KDevice.
             **kwargs: Additional arguments passed to python-can Bus constructor.
         """
         super().__init__(
@@ -829,7 +847,7 @@ class PythonCanAsyncIOClient(AsyncIOClient):
             dump_to_file=dump_to_file,
             dump_pgns=dump_pgns,
             build_network_map=build_network_map,
-            seed_network_map=True,
+            seed_network_map=seed_network_map,
             bound_format=N2KFormat.PYTHON_CAN,
         )
         self.interface = interface
@@ -1085,6 +1103,8 @@ class _CanboatCodecGateway(AsyncIOClient):
     only moves bytes between it and an asyncio stream, and drives its timers.
     """
 
+    # NGT-1, iKonvert and Maretron transmit commands omit the source address.
+    _gateway_owns_source = True
     _KIND: ClassVar[Literal["ngt1", "ikonvert", "maretron"]]
     # How often the codec's deadlines advance while the line is quiet
     _TICK_SECONDS = 0.25

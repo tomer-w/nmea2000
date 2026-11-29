@@ -16,6 +16,7 @@ from nmea2000 import (
     Ngt1Nmea2000Gateway,
     NMEA2000Message,
 )
+from nmea2000 import _canboat as canboat
 from nmea2000 import ioclient as ioclient_module
 
 WIND = bytes.fromhex("ff0b02983afaffff")  # 5.23 m/s, 1.5 rad, apparent
@@ -119,6 +120,51 @@ def ngt_received(prio: int, pgn: int, src: int, dst: int, data: bytes) -> bytes:
 
 # Get Product Info, then Get Operating Mode (set only if it differs).
 NGT_STARTUP = ngt_message(0xA1, b"\x41") + ngt_message(0xA1, b"\x11")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["ngt1", "ikonvert", "maretron"])
+async def test_source_owning_gateway_seeds_distinct_pgns(monkeypatch, kind):
+    clients = {
+        "ngt1": lambda: Ngt1Nmea2000Gateway("unused", build_network_map=True),
+        "ikonvert": lambda: IkonvertNmea2000Gateway("unused", build_network_map=True),
+        "maretron": lambda: MaretronIpgNmea2000Gateway(
+            "localhost", 1234, build_network_map=True
+        ),
+    }
+    client = clients[kind]()
+    client._codec = canboat.GatewayCodec(kind)  # pylint: disable=protected-access
+    encoded = []
+
+    async def no_sleep(_delay):
+        return
+
+    async def record_message(message):
+        wire = client._encode_impl(message)  # pylint: disable=protected-access
+        message.source = 42
+        # The transmit protocol must not carry an arbitrary application source.
+        assert wire == client._encode_impl(message)  # pylint: disable=protected-access
+        encoded.extend(wire)
+
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(client, "send", record_message)
+    try:
+        await client._seed_network_map()  # pylint: disable=protected-access
+    finally:
+        await client.close()
+
+    payloads = [b"\x00\xee\x00", b"\x14\xf0\x01", b"\x16\xf0\x01"]
+    if kind == "ngt1":
+        expected = [
+            ngt_message(0x94, b"\x06\x00\xea\x00\xff\x03" + data) for data in payloads
+        ]
+    elif kind == "ikonvert":
+        expected = [
+            b"!PDGY,59904,255," + base64.b64encode(data) + b"\r\n" for data in payloads
+        ]
+    else:
+        expected = [b"\xa5\xe2\xea\xff\xff\x03" + data for data in payloads]
+    assert encoded == expected
 
 
 async def ngt_startup(reader, writer, mode: int) -> None:

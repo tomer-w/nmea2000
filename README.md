@@ -335,6 +335,10 @@ output:
 
 #### Encoder Example
 
+When editing a decoded numeric field (including the PGN in an ISO Request),
+update both `value` and `raw_value`: a populated numeric `raw_value` takes
+precedence when encoding. Lookup fields use `raw_value` for their wire code.
+
 ```python
 from nmea2000.encoder import create_encoder
 from nmea2000.input_formats import N2KFormat
@@ -379,6 +383,24 @@ encoder = create_encoder(N2KFormat.EBYTE)
 msg_bytes = encoder.encode(_generate_test_message())
 print(msg_bytes)
 ```
+
+### Network discovery
+
+With `build_network_map=True`, standalone raw gateway and `python-can` clients
+request Address Claim (60928) from the null source address 254. They do not
+automatically request Product Information (126996) or Configuration Information
+(126998), because those requests require a claimed source address. NGT-1,
+iKonvert, and Maretron IPG transmit protocols use the gateway's own source and
+retain all three discovery requests.
+
+`N2KDevice` disables its transport's seeding and lets its address claimer request
+60928 during startup and reconnect. Product/configuration discovery remains
+passive; after `wait_ready()`, applications can send ISO Requests through
+`device.send()` with `source=0` to use the device's claimed address.
+For standalone `PythonCanAsyncIOClient`, pass `seed_network_map=False` to disable
+active discovery while retaining passive network-map building. The option is
+also accepted in `N2KDevice.for_python_can(..., client_options={...})`, although
+managed devices always suppress transport seeding.
 
 ## Node-RED Integration
 
