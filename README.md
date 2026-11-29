@@ -245,8 +245,7 @@ The device saves its unique number and last claimed address in
 or in an explicit `persistence_path`. Reuse that file to keep the same ISO NAME
 across restarts when the other identity settings are unchanged. An explicit
 `unique_number` overrides the saved value; otherwise, the device loads
-`unique_number`, falls back to the legacy `uniqueNumber` key, or generates and
-saves a new number if neither key exists.
+`unique_number`, or generates and saves a new number if that key does not exist.
 
 The device answers ISO requests for its own PGNs and NAKs the rest. An
 application that sends its own PGNs can answer requests and group functions

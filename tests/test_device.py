@@ -162,9 +162,6 @@ def test_device_reuses_generated_identity_across_reconstruction(tmp_path, monkey
     [
         ({"unique_number": 0}, 0),
         ({"unique_number": "1234"}, 1234),
-        ({"uniqueNumber": 0}, 0),
-        ({"uniqueNumber": "1234"}, 1234),
-        ({"unique_number": 1234, "uniqueNumber": 5678}, 1234),
     ],
 )
 def test_device_reloads_persisted_identity(tmp_path, monkeypatch, persisted, expected):
@@ -192,9 +189,7 @@ def test_device_explicit_identity_overrides_persistence(
     tmp_path, monkeypatch, unique_number
 ):
     persistence_path = tmp_path / "device.json"
-    persistence_path.write_text(
-        json.dumps({"unique_number": 1234, "uniqueNumber": 5678}), encoding="utf-8"
-    )
+    persistence_path.write_text(json.dumps({"unique_number": 1234}), encoding="utf-8")
     generate_unique_number = Mock(return_value=9999)
     monkeypatch.setattr(N2KDevice, "_generate_unique_number", generate_unique_number)
 

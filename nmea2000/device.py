@@ -198,8 +198,6 @@ class N2KDevice:
         if unique_number is None:
             if "unique_number" in persisted:
                 unique_number = int(persisted["unique_number"])
-            elif "uniqueNumber" in persisted:
-                unique_number = int(persisted["uniqueNumber"])
             else:
                 unique_number = self._generate_unique_number()
         self.unique_number = unique_number
