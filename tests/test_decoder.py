@@ -8,6 +8,7 @@ import struct
 import uuid
 from datetime import datetime, timedelta
 
+import can
 import pytest
 
 from nmea2000 import decoder_formats, pgns
@@ -621,6 +622,75 @@ def test_iso_request_decode():
     assert isinstance(msg3, NMEA2000Message)
     assert msg3.PGN == 59904
     assert msg3.fields[0].raw_value == msg.fields[0].raw_value
+
+
+@pytest.mark.parametrize("source", [254, 90])
+@pytest.mark.parametrize("minutes_since_start", [0, 9])
+@pytest.mark.parametrize(
+    ("pgn", "payload"),
+    [
+        (59904, "14,f0,01"),  # Product Information
+        (59904, "16,f0,01"),  # Configuration Information
+        (59904, "00,00,00"),
+        (59904, "ff,ff,ff"),
+        (59904, ""),
+        (59904, "00,ee"),
+        (59904, "00,ee,00,ff"),
+        (59904, "00,ee,00,ff,ff,ff,ff,ff"),
+        (127250, "00,00,00,00,00,00,00,00"),
+    ],
+)
+def test_network_map_does_not_bypass_other_unknown_source_messages(
+    source, minutes_since_start, pgn, payload
+):
+    decoder = decoder_formats.PythonCanDecoder(
+        build_network_map=True,
+        started_at=datetime.now() - timedelta(minutes=minutes_since_start),
+    )
+    wire_pgn = pgn | 255 if pgn == 59904 else pgn
+    frame = can.Message(
+        arbitration_id=(6 << 26) | (wire_pgn << 8) | source,
+        data=bytes.fromhex(payload.replace(",", "")),
+        is_extended_id=True,
+    )
+    assert decoder.decode(frame) is None
+
+
+@pytest.mark.parametrize(
+    ("options", "included"),
+    [
+        ({}, True),
+        ({"include_pgns": [59904]}, True),
+        ({"include_pgns": ["isoRequest"]}, True),
+        ({"exclude_pgns": [59904]}, False),
+        ({"exclude_pgns": ["isoRequest"]}, False),
+        ({"include_pgns": [127250]}, False),
+        ({"include_pgns": [127250, "vesselHeading"]}, False),
+    ],
+)
+def test_address_claim_request_preserves_pgn_filters(options, included):
+    decoder = _get_decoder(build_network_map=True, **options)
+    message = decoder.decode(
+        "2026-11-30T00:00:00.000Z,6,59904,254,255,3,00,ee,00"
+    )
+    assert (message is not None) == included
+
+
+@pytest.mark.parametrize("minutes_since_start", [0, 9, 11])
+@pytest.mark.parametrize("requested_pgn", [60928, 126996])
+def test_network_map_request_startup_window(minutes_since_start, requested_pgn):
+    decoder = decoder_formats.PythonCanDecoder(
+        build_network_map=True,
+        started_at=datetime.now() - timedelta(minutes=minutes_since_start),
+    )
+    message = decoder.decode(
+        can.Message(
+            arbitration_id=(6 << 26) | (0xEAFF << 8) | 254,
+            data=requested_pgn.to_bytes(3, "little"),
+            is_extended_id=True,
+        )
+    )
+    assert (message is not None) == (requested_pgn == 60928 or minutes_since_start >= 10)
 
 
 def test_decode_yacht_devices_receive():

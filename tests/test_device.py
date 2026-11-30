@@ -737,6 +737,63 @@ async def test_own_name_matches_claimed_name(tmp_path):
         device.own_name = 0  # pyright: ignore[reportAttributeAccessIssue]
 
 
+@pytest.mark.parametrize(("source", "known_source"), [(254, False), (90, False), (90, True)])
+@pytest.mark.parametrize("destination", [255, 100, 101])
+@pytest.mark.asyncio
+async def test_address_claim_request_through_device_decoder(
+    tmp_path, source, known_source, destination
+):
+    device = N2KDevice.for_python_can(
+        "virtual",
+        str(tmp_path),
+        preferred_address=100,
+        unique_number=1,
+        persistence_path=tmp_path / "device.json",
+        heartbeat_interval=60,
+    )
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    device.client.send = send
+    assert isinstance(device.client, PythonCanAsyncIOClient)
+    decoder = device.client.decoder
+    try:
+        await device.start()
+        await device.wait_ready(timeout=1)
+        if known_source:
+            claim = decoder.decode(
+                can.Message(
+                    arbitration_id=_can_id(6, 60928, source),
+                    data=(1 << 63 | 4 << 60 | 1851 << 21 | 77).to_bytes(8, "little"),
+                    is_extended_id=True,
+                )
+            )
+            assert claim is not None
+        sent.clear()
+        request = decoder.decode(
+            can.Message(
+                arbitration_id=_can_id(6, 59904, source, destination),
+                data=(60928).to_bytes(3, "little"),
+                is_extended_id=True,
+            )
+        )
+        assert request is not None
+        assert (request.source_iso_name is not None) == known_source
+        await device._handle_client_message(request)  # pylint: disable=protected-access
+
+        if destination in (255, device.address):
+            assert len(sent) == 1
+            response = sent[0]
+            assert (response.PGN, response.source, response.destination) == (60928, 100, 255)
+            assert IsoName.pack_name_from_message(response) == device.own_name
+        else:
+            assert not sent
+    finally:
+        await device.close()
+
+
 @pytest.mark.parametrize("include_pgns", [[127250], [127250, "vesselHeading"]])
 @pytest.mark.asyncio
 async def test_management_pgns_bypass_restrictive_include_filter(

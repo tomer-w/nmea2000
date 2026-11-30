@@ -266,7 +266,18 @@ class DecoderBase(DecoderStaticsMixin):
                 return None
 
             source_iso_name = self.source_to_iso_name.get(source_id, None)
-            if source_iso_name is None and self.build_network_map:
+            # Unclaimed devices request address claims before they can supply a NAME.
+            # can_data is byte-reversed internally, so the requested PGN is big-endian here.
+            is_address_claim_request = (
+                pgn == 59904
+                and len(can_data) == 3
+                and int.from_bytes(can_data, "big") == ISO_CLAIM_PGN
+            )
+            if (
+                source_iso_name is None
+                and self.build_network_map
+                and not is_address_claim_request
+            ):
                 if self.started_at > datetime.now() - timedelta(minutes=10):
                     logger.debug(
                         "No ISO name found for source %s in PGN id %s. Skipping the message for now.",
