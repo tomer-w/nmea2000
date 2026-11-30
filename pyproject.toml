@@ -20,6 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+cansub = ["python-can-cansub; python_version >= '3.12'"]
 dev = [
     "build",
     "pylint",
