@@ -393,6 +393,12 @@ automatically request Product Information (126996) or Configuration Information
 iKonvert, and Maretron IPG transmit protocols use the gateway's own source and
 retain all three discovery requests.
 
+During the network map's initial ten-minute missing-NAME filtering window,
+valid ISO Requests (59904) for Address Claim (60928) remain decodable even from
+unclaimed sources, including the null address 254. `N2KDevice` answers broadcast
+requests and requests directed to its claimed address. Other unknown-source
+traffic retains the existing filtering; configured PGN filters still apply.
+
 `N2KDevice` disables its transport's seeding and lets its address claimer request
 60928 during startup and reconnect. Product/configuration discovery remains
 passive; after `wait_ready()`, applications can send ISO Requests through
