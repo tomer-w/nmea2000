@@ -199,9 +199,10 @@ def test_single_release_workflow_preserves_source_and_verification_gates():
     assert "source_sha: ${{ needs.prepare.outputs.sha }}" in publish
     assert publish.count("ref: ${{ needs.prepare.outputs.sha }}") == 5
     assert "needs: [prepare, ci, verify, verify-raspberry-pi]" in publish
-    assert "dry-run: true" in publish
-    assert "from: ${{ needs.prepare.outputs.previous_ref }}" in publish
-    assert "commitish: ${{ needs.prepare.outputs.sha }}" in publish
+    assert "RELEASE_NOTES" not in publish
+    assert "release-drafter/release-drafter@" not in publish
+    assert "uses: ./.github/workflows/release-drafter.yml" in publish
+    assert "next-draft:" in publish and "if: always()" in publish
     assert "python .github/scripts/verify_distributions.py" in publish
     assert 'cp canboat2python.py "$RUNNER_TEMP/"' in publish
     assert 'cp .github/workflows/copy-canboat-json.yml "$RUNNER_TEMP/.github/workflows/"' in publish

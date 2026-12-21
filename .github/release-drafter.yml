@@ -1,7 +1,7 @@
 name-template: "v$RESOLVED_VERSION"
 tag-template: "v$RESOLVED_VERSION"
-# python-publish.yml supplies the persisted version and immutable source commit.
-# Notes are generated from the prior release in dry-run mode; merges do not update drafts.
+# The pending-draft workflow supplies patch-only CalVer and an explicit published
+# baseline. Package source changes only after the selected tag is published.
 
 change-template: "- #$NUMBER - $TITLE (@$AUTHOR)"
 categories:

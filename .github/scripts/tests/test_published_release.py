@@ -1,4 +1,4 @@
-"""Real Git coverage for title-driven preparation and leased triggering-tag updates."""
+"""Real Git coverage for tag-driven preparation and leased triggering-tag updates."""
 
 import copy
 import runpy
@@ -58,22 +58,21 @@ def prepare(publication, event=None, run_id=RUN_ID):
     return script["prepare"]("owner/repo", event or original, initial_sha, run_id)
 
 
-def finalize(publication, outputs, notes="Generated notes", run_id=RUN_ID):
+def finalize(publication, outputs, run_id=RUN_ID):
     """Run finalization only against the exact prepared SHA and expected raw tag ref."""
     script, event, _, initial_sha, _, _ = publication
     script["finalize"](
         "owner/repo", event, initial_sha, run_id,
-        outputs["sha"], outputs["tag_oid"], notes,
+        outputs["sha"], outputs["tag_oid"],
     )
 
 
-def test_title_version_persisted_before_only_triggering_tag_moves(publication):
+def test_tag_version_persisted_before_only_triggering_tag_moves(publication):
     """Source, tag and metadata identity are aligned without changing historical refs."""
     script, _, _, initial_sha, _, calls = publication
     outputs = prepare(publication)
     assert outputs["value"] == VERSION
     assert outputs["sha"] != initial_sha
-    assert outputs["previous_ref"] == "v2026.10.4"
     assert script["tag_target"](TAG)[1] == initial_sha
     assert VERSION in Path("pyproject.toml").read_text(encoding="utf-8")
     assert script["git"]("show", "origin/main:pyproject.toml").strip().endswith(f'version = "{VERSION}"')
@@ -82,7 +81,7 @@ def test_title_version_persisted_before_only_triggering_tag_moves(publication):
     assert script["tag_target"]("v2026.10.4")[1] == initial_sha
     assert calls[0][:5] == ["gh", "api", "--method", "PATCH", "repos/owner/repo/releases/99"]
     assert f"target_commitish={outputs['sha']}" in calls[0]
-    assert not any(arg.startswith(("tag_name=", "name=", "draft=")) for arg in calls[0])
+    assert not any(arg.startswith(("tag_name=", "name=", "draft=", "body=")) for arg in calls[0])
 
 
 def test_full_run_retry_reuses_prepared_source_and_aligned_tag(publication):
@@ -96,35 +95,26 @@ def test_full_run_retry_reuses_prepared_source_and_aligned_tag(publication):
     finalize(publication, retry)
 
 
-@pytest.mark.parametrize("title", ["v2026.11.0", "2026.11.0"])
-def test_title_accepts_optional_v(publication, title):
-    """The version comes from the release title, not a dispatch input."""
+@pytest.mark.parametrize("title", ["v2026.11.0", "2026.11.0", "v2026.12.0 🌈", "A reviewed release", None])
+def test_tag_selects_version_independently_of_title(publication, title):
+    """Decorated or unrelated display names never control the package version."""
     _, event, live, _, _, _ = publication
     event["release"]["name"] = title
     live[0]["name"] = title
     assert prepare(publication)["value"] == VERSION
 
 
-@pytest.mark.parametrize("title", ["v2026.011.0", "v2026.11.00", "v2026.11.0rc1", "Release 2026.11.0", "invalid"])
-def test_invalid_title_fails_without_source_or_tag_changes(publication, title):
-    """No mutation should precede canonical title validation."""
+@pytest.mark.parametrize("tag", ["v2026.011.0", "v2026.11.00", "v2026.11.0rc1", "2026.11.0", "invalid"])
+def test_invalid_tag_fails_without_source_or_tag_changes(publication, tag):
+    """No mutation should precede canonical tag validation."""
     script, event, live, initial_sha, _, calls = publication
-    event["release"]["name"] = title
-    live[0]["name"] = title
+    event["release"]["tag_name"] = tag
+    live[0]["tag_name"] = tag
     with pytest.raises(ValueError):
         prepare(publication)
     assert script["git"]("rev-parse", "HEAD").strip() == initial_sha
     assert script["tag_target"](TAG)[1] == initial_sha
     assert not calls
-
-
-def test_mismatched_title_and_tag_fail(publication):
-    """Changing only a title cannot authorize moving an unrelated historical tag."""
-    _, event, live, _, _, _ = publication
-    event["release"]["name"] = "v2026.12.0"
-    live[0]["name"] = "v2026.12.0"
-    with pytest.raises(ValueError, match="matching new"):
-        prepare(publication)
 
 
 @pytest.mark.parametrize("change", ["title", "newer", "owner", "draft", "prerelease"])
@@ -201,11 +191,25 @@ def test_remote_error_stops_before_preparation(publication, monkeypatch):
     assert script["git"]("rev-parse", "HEAD").strip() == initial_sha
 
 
-def test_empty_notes_cannot_move_tag(publication):
-    """Failed release-note generation must not align a tag or reach PyPI."""
+def test_concurrent_main_push_cannot_be_overwritten(publication):
+    """A competing source commit wins over this run's version-only preparation."""
     script, _, _, initial_sha, _, calls = publication
-    outputs = prepare(publication)
-    with pytest.raises(ValueError, match="empty"):
-        finalize(publication, outputs, notes="")
+    git = script["git"]
+    tree = git("rev-parse", "HEAD^{tree}").strip()
+    other_sha = git("commit-tree", tree, "-p", initial_sha, "-m", "Concurrent main change").strip()
+    git("push", "--quiet", "origin", f"{other_sha}:refs/heads/main")
+    with pytest.raises(subprocess.CalledProcessError):
+        prepare(publication)
+    assert git("ls-remote", "origin", "refs/heads/main").split()[0] == other_sha
     assert script["tag_target"](TAG)[1] == initial_sha
     assert not calls
+
+
+def test_finalization_preserves_reviewed_release_content(publication):
+    """No post-publication regeneration may overwrite the author's notes or title."""
+    _, event, live, _, _, calls = publication
+    event["release"]["name"] = live[0]["name"] = "Reviewed title 🌈"
+    event["release"]["body"] = live[0]["body"] = "Hand-edited notes"
+    outputs = prepare(publication)
+    finalize(publication, outputs)
+    assert calls[0][-2:] == ["-f", f"target_commitish={outputs['sha']}"]

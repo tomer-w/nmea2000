@@ -44,26 +44,30 @@ pip install .
 
 ## Releases
 
-Start from **Releases → Draft a new release**, select **main** as the target,
-create a new tag such as `v2026.11.0`, and set the release title to
-`v2026.11.0` (or `2026.11.0`). Click **Publish release** to start the entire
-release workflow. No manual Actions run is needed.
+Merges to **main** create or refresh one pending release draft with Release
+Drafter notes. Review that draft, keep **main** as its target, and click
+**Publish release** to start the release workflow. Publication also refreshes
+the next pending draft explicitly; it does not depend on the version commit
+triggering another push workflow.
 
-The title selects the version; the tag must match `vVERSION`. Versions use
-canonical CalVer (`YYYY.M.PATCH`), with no leading zeroes in months or patches.
-Choose each patch in the title. Month/year changes are also explicit, never
-based on the workflow's date. Versions must not downgrade the source or reuse
-another tag/release version. Historical tags with or without `v`, including
-four-part versions, reserve their patch numbers.
+The **tag**, such as `v2026.12.0`, selects the package version. The title is
+independent and can include descriptive text or emoji. Tags must use canonical
+CalVer (`vYYYY.M.PATCH`), with no leading zeroes in months or patches.
+Automatic candidates advance only the patch, never the month/year based on
+the date or PR labels. To select a new month/year or another future version,
+edit the draft's **tag** before publishing; valid future selections and the
+draft's title survive subsequent merges. Versions must not downgrade source
+or reuse another tag/release version. Historical tags with or without `v`,
+including four-part versions, reserve their patch numbers.
 
 GitHub creates the tag before Actions starts. The workflow first commits the
-title-selected version to `main`, then runs normal CI and all release
+tag-selected version to `main`, then runs normal CI and all release
 wheel/sdist checks against that immutable commit, including native ARM64 and
 emulated 32-bit Raspberry Pi verification. After verification it moves **only
 the triggering release's tag** to that prepared commit, using an exact
-compare-and-swap lease, and updates that release's generated notes. Historical
-tags, other releases and drafts are not changed. Updating notes does not
-start another publishing run.
+compare-and-swap lease. The published title and reviewed notes are not
+regenerated or overwritten. Historical tags and other published releases are
+not changed.
 
 PyPI publication uses the existing protected `pypi` environment; approve its
 deployment if required. Every distribution's version and the sdist's package
@@ -71,7 +75,11 @@ configuration are checked against the prepared source. The GitHub release is
 already visible while checks run; its initial tag may not contain the selected
 version until verification finishes. PyPI publishing waits for all verification
 to pass.
-Normal PR/push CI does not commit versions or maintain release drafts.
+Draft refreshes and normal PR/push CI do not commit package versions; only
+publication persists the selected version. Draft writes are serialized and
+recheck release identity and edits before updating. Multiple pending stable
+drafts or conflicting changes fail explicitly instead of picking an arbitrary
+draft or overwriting a deliberate edit.
 
 Release runs are serialized. Use **Re-run failed jobs** after a failure to
 retain the prepared SHA/version and successful artifacts. Re-running all jobs

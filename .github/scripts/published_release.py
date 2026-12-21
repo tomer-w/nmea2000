@@ -1,4 +1,4 @@
-"""Prepare title-selected release source and align only its triggering tag."""
+"""Prepare tag-selected release source and align only its triggering tag."""
 
 import argparse
 import json
@@ -19,14 +19,15 @@ def releases(repository: str) -> list[dict]:
 
 
 def identity(event: dict, live_releases: list[dict]) -> tuple[dict, str]:
-    """Require an unchanged published release and a canonical title-selected version."""
+    """Require an unchanged published release with a canonical vYYYY.M.PATCH tag."""
     release = event["release"]
     if event["action"] != "published" or release["draft"] or release["prerelease"]:
         raise ValueError("Only a newly published stable release can start publication")
-    version = release["name"].strip().removeprefix("v")
+    tag = release["tag_name"]
+    version = tag.removeprefix("v")
     calver(version)
-    if release["tag_name"] != f"v{version}":
-        raise ValueError("Create a matching new vVERSION tag; the release title selects VERSION")
+    if tag != f"v{version}":
+        raise ValueError("Create a canonical vYYYY.M.PATCH release tag")
     matching = [item for item in live_releases if item["id"] == release["id"]]
     if len(matching) != 1:
         raise ValueError("Triggering release no longer exists")
@@ -72,7 +73,7 @@ def tag_target(tag: str) -> tuple[str, str]:
 
 
 def prepare(repository: str, event: dict, initial_sha: str, run_id: str) -> dict[str, str]:
-    """Commit the title-selected version before any release build, without moving tags."""
+    """Commit the tag-selected version before any release build, without moving tags."""
     live_releases = releases(repository)
     release, version = identity(event, live_releases)
     sha = checked_source(initial_sha, release["id"], run_id)
@@ -97,29 +98,19 @@ def prepare(repository: str, event: dict, initial_sha: str, run_id: str) -> dict
         sha = git("rev-parse", "HEAD").strip()
     # Even a no-op preparation must reject a concurrent non-fast-forward main push.
     git("push", "origin", "HEAD:main")
-    previous = [
-        item for item in live_releases
-        if item["id"] != release["id"] and item["published_at"] and not item["prerelease"]
-    ]
-    previous_ref = (
-        max(previous, key=lambda item: item["published_at"])["tag_name"]
-        if previous else git("rev-list", "--max-parents=0", "HEAD").splitlines()[0]
-    )
-    return {"value": version, "sha": sha, "tag_oid": oid, "previous_ref": previous_ref}
+    return {"value": version, "sha": sha, "tag_oid": oid}
 
 
 def finalize(
     repository: str, event: dict, initial_sha: str, run_id: str,
-    prepared_sha: str, expected_oid: str, notes: str,
+    prepared_sha: str, expected_oid: str,
 ) -> None:
-    """After verification, lease-update only this release's ref and generated notes."""
+    """Lease-update this release's ref without rewriting its reviewed title or notes."""
     release, _ = identity(event, releases(repository))
     sha = checked_source(initial_sha, release["id"], run_id)
     if sha != prepared_sha:
         raise ValueError("Release checkout does not match verified source")
     verify(Path("pyproject.toml").read_text(encoding="utf-8"), release["tag_name"])
-    if not notes.strip():
-        raise ValueError("Release notes generation returned an empty body")
     git("merge-base", "--is-ancestor", sha, "origin/main")
     oid, target = tag_target(release["tag_name"])
     if target != sha:
@@ -131,7 +122,7 @@ def finalize(
         )
     subprocess.check_call([
         "gh", "api", "--method", "PATCH", f"repos/{repository}/releases/{release['id']}",
-        "-f", f"target_commitish={sha}", "-f", f"body={notes}",
+        "-f", f"target_commitish={sha}",
     ])
 
 
@@ -151,7 +142,7 @@ def main() -> None:
         else:
             finalize(
                 repository, event, initial_sha, run_id, os.environ["RELEASE_SHA"],
-                os.environ["RELEASE_TAG_OID"], os.environ["RELEASE_NOTES"],
+                os.environ["RELEASE_TAG_OID"],
             )
     except ValueError as error:
         raise SystemExit(str(error)) from error
