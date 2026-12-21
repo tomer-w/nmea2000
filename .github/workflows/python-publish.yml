@@ -32,7 +32,6 @@ jobs:
       version: ${{ steps.version.outputs.value }}
       sha: ${{ steps.version.outputs.sha }}
       tag_oid: ${{ steps.version.outputs.tag_oid }}
-      previous_ref: ${{ steps.version.outputs.previous_ref }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -42,13 +41,23 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Persist version from release title
+      - name: Persist version from release tag
         id: version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python -m pip install --upgrade packaging
           python .github/scripts/published_release.py prepare
+
+  next-draft:
+    # GITHUB_TOKEN version commits do not trigger another push workflow.
+    # Wait for finalization/publishing to settle, including skipped or failed jobs.
+    needs: [prepare, pypi-publish]
+    if: always()
+    uses: ./.github/workflows/release-drafter.yml
+    permissions:
+      contents: write
+      pull-requests: read
 
   ci:
     needs: [prepare]
@@ -209,12 +218,11 @@ jobs:
             '
 
   github-release:
-    name: Align triggering tag and generated notes
+    name: Align triggering tag without changing reviewed notes
     needs: [prepare, ci, verify, verify-raspberry-pi]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -223,24 +231,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Generate release notes without modifying drafts
-        id: notes
-        uses: release-drafter/release-drafter@v7
-        with:
-          dry-run: true
-          from: ${{ needs.prepare.outputs.previous_ref }}
-          version: ${{ needs.prepare.outputs.version }}
-          tag: v${{ needs.prepare.outputs.version }}
-          name: v${{ needs.prepare.outputs.version }}
-          commitish: ${{ needs.prepare.outputs.sha }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Align only the triggering release tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
           RELEASE_TAG_OID: ${{ needs.prepare.outputs.tag_oid }}
-          RELEASE_NOTES: ${{ steps.notes.outputs.body }}
         run: |
           python -m pip install --upgrade packaging
           python .github/scripts/published_release.py finalize

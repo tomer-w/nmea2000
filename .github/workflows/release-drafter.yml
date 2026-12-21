@@ -1,0 +1,48 @@
+name: Maintain pending release
+
+on:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: calver-pending-draft
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Select pending CalVer without changing package source
+        id: candidate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m pip install packaging
+          python .github/scripts/draft_release.py plan
+      - name: Generate pending notes
+        id: notes
+        uses: release-drafter/release-drafter@v7
+        with:
+          dry-run: true
+          from: ${{ steps.candidate.outputs.from }}
+          version: ${{ steps.candidate.outputs.version }}
+          tag: ${{ steps.candidate.outputs.tag }}
+          commitish: ${{ steps.candidate.outputs.sha }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Refresh only the planned pending draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRAFT_NOTES: ${{ steps.notes.outputs.body }}
+        run: python .github/scripts/draft_release.py refresh
