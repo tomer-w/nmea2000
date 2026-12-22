@@ -32,7 +32,7 @@ jobs:
           python .github/scripts/draft_release.py plan
       - name: Generate pending notes
         id: notes
-        uses: release-drafter/release-drafter@v7
+        uses: release-drafter/release-drafter@v8
         with:
           dry-run: true
           from: ${{ steps.candidate.outputs.from }}
