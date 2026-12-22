@@ -3,15 +3,17 @@ tag-template: "v$RESOLVED_VERSION"
 # The pending-draft workflow supplies patch-only CalVer and an explicit published
 # baseline. Package source changes only after the selected tag is published.
 
-change-template: "- #$NUMBER - $TITLE (@$AUTHOR)"
+change-template: "- $CHANGE_REFERENCE - $CHANGE_TITLE (@$CHANGE_AUTHOR)"
 categories:
   - title: "⚠ Breaking Changes"
-    labels:
-      - "breaking-change"
+    when:
+      labels:
+        - "breaking-change"
   - title: "⬆️ Dependencies"
     collapse-after: 1
-    labels:
-      - "dependencies"
+    when:
+      labels:
+        - "dependencies"
 template: |
   ## What’s Changed
 
