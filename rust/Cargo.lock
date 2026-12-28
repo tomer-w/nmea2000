@@ -33,9 +33,9 @@ dependencies = [
 
 [[package]]
 name = "canboat"
-version = "10.1.0"
+version = "10.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6814342f609e7f96e07b4dcbc9d63a362c87fb5ab4795b402d6010539edc66c6"
+checksum = "9a17d68b2b4df96f8123a5ec41395acc42f3880f57231fdcb417cac62ecb66b0"
 dependencies = [
  "indexmap",
  "itoa",
